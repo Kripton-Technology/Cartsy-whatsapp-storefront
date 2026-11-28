@@ -2562,6 +2562,13 @@ app.post('/api/superadmin/institutions', requireSuperAdmin, async (req: express.
       agreed_amount,             // fixed GHS contract amount
       contract_notes,            // optional memo / deal terms
       agreement_letter,          // generated partnership agreement text/html
+      school_address,
+      head_name,
+      head_title,
+      programme_name,
+      fee_collector,
+      payment_days,
+      payment_event,
     } = req.body as any;
     if (!name || !slug) {
       res.status(400).json({ error: 'name and slug are required.' });
@@ -2577,16 +2584,26 @@ app.post('/api/superadmin/institutions', requireSuperAdmin, async (req: express.
         ADD COLUMN IF NOT EXISTS agreed_amount    NUMERIC(12,2) DEFAULT NULL,
         ADD COLUMN IF NOT EXISTS contract_notes   TEXT          DEFAULT NULL,
         ADD COLUMN IF NOT EXISTS cartsy_pct       NUMERIC(5,2)  DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS agreement_letter TEXT          DEFAULT NULL
+        ADD COLUMN IF NOT EXISTS agreement_letter TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS school_address   TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS head_name        TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS head_title       TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS programme_name   TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS fee_collector    TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS payment_days     INTEGER       DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS payment_event    TEXT          DEFAULT NULL
     `);
 
     const rows = await query<any>(
       `INSERT INTO institutions
-         (name, slug, logo_url, contact_email, revenue_split_pct, cartsy_pct, agreed_amount, contract_notes, agreement_letter)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (name, slug, logo_url, contact_email, revenue_split_pct, cartsy_pct, agreed_amount, contract_notes, agreement_letter,
+          school_address, head_name, head_title, programme_name, fee_collector, payment_days, payment_event)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
        RETURNING *`,
       [name, cleanSlug, logo_url || null, contact_email || null,
-       instPct, cartsyPct, agreed_amount || null, contract_notes || null, agreement_letter || null]
+       instPct, cartsyPct, agreed_amount || null, contract_notes || null, agreement_letter || null,
+       school_address || null, head_name || null, head_title || null, programme_name || null,
+       fee_collector || null, payment_days != null && payment_days !== '' ? Number(payment_days) : null, payment_event || null]
     );
     res.status(201).json(rows[0]);
   } catch (error) {
@@ -2603,6 +2620,8 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
       cartsy_pct, agreed_amount, contract_notes, agreement_letter,
       agreement_verified, signed_agreement_data, signed_agreement_name,
       agreement_signed_by, agreement_signed_at,
+      school_address, head_name, head_title, programme_name,
+      fee_collector, payment_days, payment_event,
     } = req.body as any;
 
     // Recalculate cartsy_pct if institution pct changed but cartsy_pct not explicitly sent
@@ -2621,7 +2640,14 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
         ADD COLUMN IF NOT EXISTS signed_agreement_data TEXT          DEFAULT NULL,
         ADD COLUMN IF NOT EXISTS signed_agreement_name TEXT          DEFAULT NULL,
         ADD COLUMN IF NOT EXISTS agreement_signed_by   TEXT          DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS agreement_signed_at   TIMESTAMPTZ   DEFAULT NULL
+        ADD COLUMN IF NOT EXISTS agreement_signed_at   TIMESTAMPTZ   DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS school_address        TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS head_name             TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS head_title            TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS programme_name        TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS fee_collector         TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS payment_days          INTEGER       DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS payment_event         TEXT          DEFAULT NULL
     `);
 
     const rows = await query<any>(
@@ -2640,13 +2666,22 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
            signed_agreement_name = COALESCE($12, signed_agreement_name),
            agreement_signed_by   = COALESCE($13, agreement_signed_by),
            agreement_signed_at   = COALESCE($14, agreement_signed_at),
+           school_address        = COALESCE($15, school_address),
+           head_name             = COALESCE($16, head_name),
+           head_title            = COALESCE($17, head_title),
+           programme_name        = COALESCE($18, programme_name),
+           fee_collector         = COALESCE($19, fee_collector),
+           payment_days          = COALESCE($20, payment_days),
+           payment_event         = COALESCE($21, payment_event),
            updated_at            = now()
-       WHERE id = $15 RETURNING *`,
+       WHERE id = $22 RETURNING *`,
       [name ?? null, logo_url ?? null, contact_email ?? null,
        instPct, active ?? null,
        cartsyPctValue, agreed_amount ?? null, contract_notes ?? null, agreement_letter ?? null,
        agreement_verified ?? null, signed_agreement_data ?? null, signed_agreement_name ?? null,
        agreement_signed_by ?? null, agreement_signed_at ?? null,
+       school_address ?? null, head_name ?? null, head_title ?? null, programme_name ?? null,
+       fee_collector ?? null, payment_days != null && payment_days !== '' ? Number(payment_days) : null, payment_event ?? null,
        id]
     );
     if (rows.length === 0) res.status(404).json({ error: 'Institution not found.' });
