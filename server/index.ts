@@ -2537,6 +2537,7 @@ app.post('/api/superadmin/institutions', requireSuperAdmin, async (req: express.
       cartsy_pct,                // Cartsy's % — derived if not supplied
       agreed_amount,             // fixed GHS contract amount
       contract_notes,            // optional memo / deal terms
+      agreement_letter,          // generated partnership agreement text/html
     } = req.body as any;
     if (!name || !slug) {
       res.status(400).json({ error: 'name and slug are required.' });
@@ -2546,21 +2547,22 @@ app.post('/api/superadmin/institutions', requireSuperAdmin, async (req: express.
     const instPct = Number(revenue_split_pct) || 55;
     const cartsyPct = cartsy_pct != null ? Number(cartsy_pct) : 100 - instPct;
 
-    // Ensure the two columns exist (idempotent — safe to run repeatedly)
+    // Ensure the columns exist (idempotent — safe to run repeatedly)
     await query(`
       ALTER TABLE institutions
-        ADD COLUMN IF NOT EXISTS agreed_amount   NUMERIC(12,2) DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS contract_notes  TEXT          DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS cartsy_pct      NUMERIC(5,2)  DEFAULT NULL
+        ADD COLUMN IF NOT EXISTS agreed_amount    NUMERIC(12,2) DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS contract_notes   TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS cartsy_pct       NUMERIC(5,2)  DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_letter TEXT          DEFAULT NULL
     `);
 
     const rows = await query<any>(
       `INSERT INTO institutions
-         (name, slug, logo_url, contact_email, revenue_split_pct, cartsy_pct, agreed_amount, contract_notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (name, slug, logo_url, contact_email, revenue_split_pct, cartsy_pct, agreed_amount, contract_notes, agreement_letter)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING *`,
       [name, cleanSlug, logo_url || null, contact_email || null,
-       instPct, cartsyPct, agreed_amount || null, contract_notes || null]
+       instPct, cartsyPct, agreed_amount || null, contract_notes || null, agreement_letter || null]
     );
     res.status(201).json(rows[0]);
   } catch (error) {
@@ -2574,7 +2576,7 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
     const { id } = req.params;
     const {
       name, logo_url, contact_email, revenue_split_pct, active,
-      cartsy_pct, agreed_amount, contract_notes,
+      cartsy_pct, agreed_amount, contract_notes, agreement_letter,
     } = req.body as any;
 
     // Recalculate cartsy_pct if institution pct changed but cartsy_pct not explicitly sent
@@ -2582,6 +2584,14 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
     const cartsyPctValue = cartsy_pct != null
       ? Number(cartsy_pct)
       : (instPct != null ? 100 - instPct : null);
+
+    await query(`
+      ALTER TABLE institutions
+        ADD COLUMN IF NOT EXISTS agreed_amount    NUMERIC(12,2) DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS contract_notes   TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS cartsy_pct       NUMERIC(5,2)  DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_letter TEXT          DEFAULT NULL
+    `);
 
     const rows = await query<any>(
       `UPDATE institutions
@@ -2593,11 +2603,12 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
            cartsy_pct         = COALESCE($6,  cartsy_pct),
            agreed_amount      = COALESCE($7,  agreed_amount),
            contract_notes     = COALESCE($8,  contract_notes),
+           agreement_letter   = COALESCE($9,  agreement_letter),
            updated_at         = now()
-       WHERE id = $9 RETURNING *`,
+       WHERE id = $10 RETURNING *`,
       [name ?? null, logo_url ?? null, contact_email ?? null,
        instPct, active ?? null,
-       cartsyPctValue, agreed_amount ?? null, contract_notes ?? null,
+       cartsyPctValue, agreed_amount ?? null, contract_notes ?? null, agreement_letter ?? null,
        id]
     );
     if (rows.length === 0) res.status(404).json({ error: 'Institution not found.' });
