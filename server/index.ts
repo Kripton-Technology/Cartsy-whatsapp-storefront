@@ -3283,43 +3283,42 @@ app.post('/api/public/cohorts/:id/graduate-intake', async (req: express.Request,
       return;
     }
 
-    // Pick an unclaimed pre-generated code from this cohort's pool
-    // (status = 'active', no store assigned, not yet issued to a graduate)
-    const poolRows = await query<any>(
-      `SELECT id, code, expires_at
-       FROM graduate_access_codes
-       WHERE cohort_id = $1
-         AND status = 'active'
-         AND store_id IS NULL
-         AND graduate_phone IS NULL
-         AND graduate_email IS NULL
-       ORDER BY created_at ASC
-       LIMIT 1
-       FOR UPDATE SKIP LOCKED`,
-      [cohort_id]
+    // Atomically pick and claim an unclaimed pre-generated code from this cohort's pool
+    // (default status = 'issued', no store assigned, not yet issued to a graduate)
+    const claimedRows = await query<any>(
+      `WITH picked AS (
+         SELECT id
+         FROM graduate_access_codes
+         WHERE cohort_id = $1
+           AND status = 'issued'
+           AND store_id IS NULL
+           AND graduate_phone IS NULL
+           AND graduate_email IS NULL
+           AND expires_at > now()
+         ORDER BY created_at ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE graduate_access_codes gac
+       SET graduate_name  = $2,
+           graduate_phone = $3,
+           graduate_email = $4,
+           course         = $5,
+           claimed_at     = now()
+       FROM picked
+       WHERE gac.id = picked.id
+       RETURNING gac.id, gac.code, gac.expires_at`,
+      [cohort_id, cleanName, cleanPhone, cleanEmail, cleanCourse]
     );
 
-    if (poolRows.length === 0) {
+    if (claimedRows.length === 0) {
       res.status(409).json({
         error: 'No access codes are available for this cohort right now. Please contact your institution.',
       });
       return;
     }
 
-    const poolCode = poolRows[0];
-
-    // Claim the code — stamp it with the graduate's details
-    await query(
-      `UPDATE graduate_access_codes
-       SET graduate_name  = $1,
-           graduate_phone = $2,
-           graduate_email = $3,
-           course         = $4,
-           status         = 'issued',
-           claimed_at     = now()
-       WHERE id = $5`,
-      [cleanName, cleanPhone, cleanEmail, cleanCourse, poolCode.id]
-    );
+    const poolCode = claimedRows[0];
 
     res.status(201).json({
       success: true,
