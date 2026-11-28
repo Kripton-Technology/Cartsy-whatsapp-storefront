@@ -3203,8 +3203,8 @@ app.post('/api/public/cohorts/:id/graduate-intake', async (req: express.Request,
     const cleanEmail = (email || '').trim().toLowerCase() || null;
     const cleanCourse = (course || '').trim() || null;
 
-    if (!cleanName || !cleanPhone) {
-      res.status(400).json({ error: 'Full name and phone number are required.' });
+    if (!cleanName || !cleanPhone || !cleanEmail) {
+      res.status(400).json({ error: 'Full name, phone number, and email address are required.' });
       return;
     }
 
@@ -3248,30 +3248,50 @@ app.post('/api/public/cohorts/:id/graduate-intake', async (req: express.Request,
       return;
     }
 
-    const expiresAt = cohort.graduation_date
-      ? new Date(new Date(cohort.graduation_date).getTime() + 90 * 24 * 60 * 60 * 1000).toISOString()
-      : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    // Pick an unclaimed pre-generated code from this cohort's pool
+    // (status = 'active', no store assigned, not yet issued to a graduate)
+    const poolRows = await query<any>(
+      `SELECT id, code, expires_at
+       FROM graduate_access_codes
+       WHERE cohort_id = $1
+         AND status = 'active'
+         AND store_id IS NULL
+         AND graduate_phone IS NULL
+         AND graduate_email IS NULL
+       ORDER BY created_at ASC
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED`,
+      [cohort_id]
+    );
 
-    const prefix = cohort.access_code_prefix
-      ? `${cohort.access_code_prefix}-`
-      : `${String(cohort.year).slice(-2)}-`;
+    if (poolRows.length === 0) {
+      res.status(409).json({
+        error: 'No access codes are available for this cohort right now. Please contact your institution.',
+      });
+      return;
+    }
 
-    const crypto = await import('crypto');
-    const code = `${prefix}${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const poolCode = poolRows[0];
 
+    // Claim the code — stamp it with the graduate's details
     await query(
-      `INSERT INTO graduate_access_codes
-         (cohort_id, code, graduate_name, graduate_phone, graduate_email, course, expires_at, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'issued')`,
-      [cohort_id, code, cleanName, cleanPhone, cleanEmail, cleanCourse, expiresAt]
+      `UPDATE graduate_access_codes
+       SET graduate_name  = $1,
+           graduate_phone = $2,
+           graduate_email = $3,
+           course         = $4,
+           status         = 'issued',
+           claimed_at     = now()
+       WHERE id = $5`,
+      [cleanName, cleanPhone, cleanEmail, cleanCourse, poolCode.id]
     );
 
     res.status(201).json({
       success: true,
       already_registered: false,
-      code,
+      code: poolCode.code,
       graduate_name: cleanName,
-      expires_at: expiresAt,
+      expires_at: poolCode.expires_at,
       cohort_name: cohort.name,
       institution_name: cohort.institution_name,
     });

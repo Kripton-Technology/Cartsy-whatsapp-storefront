@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { GraduationCap, Check, Copy, ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { useParams } from 'react-router-dom';
+import { GraduationCap, Check, Copy, AlertCircle, Loader2, AlertTriangle } from 'lucide-react';
 
 interface CohortInfo {
   id: string;
@@ -136,7 +136,21 @@ export function GraduateForm() {
           </div>
 
           {result ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              {/* One-time warning banner */}
+              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-extrabold text-amber-800 uppercase tracking-wide">
+                    ⚠️ Write this code down now!
+                  </p>
+                  <p className="text-xs text-amber-700 mt-0.5 leading-snug">
+                    This is a <span className="font-bold">one-time access code</span>. It will only be shown to you once and cannot be recovered. Save it somewhere safe before leaving this page.
+                  </p>
+                </div>
+              </div>
+
+              {/* Success card */}
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-3">
                 <div className="w-11 h-11 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto">
                   <Check className="w-6 h-6" />
@@ -146,31 +160,30 @@ export function GraduateForm() {
                     {result.already_registered ? 'Your Graduation Code' : 'Registration Complete!'}
                   </h2>
                   <p className="text-xs text-slate-600 mt-1">
-                    Hi <span className="font-semibold text-slate-800">{result.graduate_name}</span>, use this code when setting up your Cartsy store to unlock your sponsored graduation package.
+                    Hi <span className="font-semibold text-slate-800">{result.graduate_name}</span>! Use this code when creating your Cartsy store to unlock your sponsored graduation package.
                   </p>
                 </div>
 
-                <div className="bg-white border border-emerald-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
-                  <span className="font-mono text-base font-black text-slate-900 tracking-wider select-all">
+                {/* Code display */}
+                <div className="bg-white border-2 border-emerald-300 rounded-xl p-4 space-y-3">
+                  <span className="block font-mono text-2xl font-black text-slate-900 tracking-widest select-all">
                     {result.code}
                   </span>
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 active:scale-95 transition-all cursor-pointer"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied' : 'Copy'}
+                    {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    {copied ? 'Copied to clipboard!' : 'Copy My Code'}
                   </button>
                 </div>
               </div>
 
-              <Link
-                to="/admin/onboarding"
-                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm"
-              >
-                Create My Store Now <ArrowRight className="w-4 h-4" />
-              </Link>
+              {/* Instruction note */}
+              <p className="text-center text-xs text-slate-500 leading-relaxed px-2">
+                Go to <span className="font-bold text-slate-700">usecartsy.me</span> → Create Account → enter this code when prompted to activate your free sponsored store.
+              </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -204,15 +217,19 @@ export function GraduateForm() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Email Address
+                  Email Address <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="e.g. kofi@email.com"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
+                <p className="mt-1 text-[11px] text-slate-400 font-medium">
+                  Use the email you'll register your store with — it must match.
+                </p>
               </div>
 
               <div>
@@ -236,7 +253,7 @@ export function GraduateForm() {
 
               <button
                 type="submit"
-                disabled={submitting || !name.trim() || !phone.trim()}
+                disabled={submitting || !name.trim() || !phone.trim() || !email.trim()}
                 className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {submitting ? 'Generating Your Code…' : 'Get My Graduation Code'}
