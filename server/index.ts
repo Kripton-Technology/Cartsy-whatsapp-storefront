@@ -1996,6 +1996,24 @@ app.get('/api/superadmin/stats', requireSuperAdmin, async (_req: express.Request
       FROM orders
     `).catch(() => [{ total_orders: 0, orders_today: 0 }]);
 
+    const [ledgerStats] = await query<any>(`
+      SELECT
+        COALESCE(SUM(amount_total) FILTER (WHERE status = 'paid'), 0) AS confirmed_gross_revenue,
+        COALESCE(SUM(amount_cartsy) FILTER (WHERE status = 'paid'), 0) AS confirmed_cartsy_revenue,
+        COALESCE(SUM(amount_institution) FILTER (WHERE status = 'paid'), 0) AS confirmed_institution_revenue,
+        COALESCE(SUM(amount_total) FILTER (WHERE status = 'pending'), 0) AS pending_ledger_revenue,
+        COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_ledger_count,
+        COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_ledger_count
+      FROM ledger_entries
+    `).catch(() => [{
+      confirmed_gross_revenue: 0,
+      confirmed_cartsy_revenue: 0,
+      confirmed_institution_revenue: 0,
+      pending_ledger_revenue: 0,
+      paid_ledger_count: 0,
+      pending_ledger_count: 0,
+    }]);
+
     res.json({
       total_stores: storeStats?.total_stores || 0,
       active_stores: storeStats?.active_stores || 0,
@@ -2006,6 +2024,12 @@ app.get('/api/superadmin/stats', requireSuperAdmin, async (_req: express.Request
       total_categories: categoryStats?.total_categories || 0,
       total_orders: orderStats?.total_orders || 0,
       orders_today: orderStats?.orders_today || 0,
+      confirmed_gross_revenue: Number(ledgerStats?.confirmed_gross_revenue || 0),
+      confirmed_cartsy_revenue: Number(ledgerStats?.confirmed_cartsy_revenue || 0),
+      confirmed_institution_revenue: Number(ledgerStats?.confirmed_institution_revenue || 0),
+      pending_ledger_revenue: Number(ledgerStats?.pending_ledger_revenue || 0),
+      paid_ledger_count: ledgerStats?.paid_ledger_count || 0,
+      pending_ledger_count: ledgerStats?.pending_ledger_count || 0,
     });
   } catch (error) {
     next(error);
@@ -2577,6 +2601,8 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
     const {
       name, logo_url, contact_email, revenue_split_pct, active,
       cartsy_pct, agreed_amount, contract_notes, agreement_letter,
+      agreement_verified, signed_agreement_data, signed_agreement_name,
+      agreement_signed_by, agreement_signed_at,
     } = req.body as any;
 
     // Recalculate cartsy_pct if institution pct changed but cartsy_pct not explicitly sent
@@ -2587,32 +2613,67 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
 
     await query(`
       ALTER TABLE institutions
-        ADD COLUMN IF NOT EXISTS agreed_amount    NUMERIC(12,2) DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS contract_notes   TEXT          DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS cartsy_pct       NUMERIC(5,2)  DEFAULT NULL,
-        ADD COLUMN IF NOT EXISTS agreement_letter TEXT          DEFAULT NULL
+        ADD COLUMN IF NOT EXISTS agreed_amount         NUMERIC(12,2) DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS contract_notes        TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS cartsy_pct            NUMERIC(5,2)  DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_letter      TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_verified    BOOLEAN       NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS signed_agreement_data TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS signed_agreement_name TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_signed_by   TEXT          DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS agreement_signed_at   TIMESTAMPTZ   DEFAULT NULL
     `);
 
     const rows = await query<any>(
       `UPDATE institutions
-       SET name               = COALESCE($1,  name),
-           logo_url           = COALESCE($2,  logo_url),
-           contact_email      = COALESCE($3,  contact_email),
-           revenue_split_pct  = COALESCE($4,  revenue_split_pct),
-           active             = COALESCE($5,  active),
-           cartsy_pct         = COALESCE($6,  cartsy_pct),
-           agreed_amount      = COALESCE($7,  agreed_amount),
-           contract_notes     = COALESCE($8,  contract_notes),
-           agreement_letter   = COALESCE($9,  agreement_letter),
-           updated_at         = now()
-       WHERE id = $10 RETURNING *`,
+       SET name                  = COALESCE($1,  name),
+           logo_url              = COALESCE($2,  logo_url),
+           contact_email         = COALESCE($3,  contact_email),
+           revenue_split_pct     = COALESCE($4,  revenue_split_pct),
+           active                = COALESCE($5,  active),
+           cartsy_pct            = COALESCE($6,  cartsy_pct),
+           agreed_amount         = COALESCE($7,  agreed_amount),
+           contract_notes        = COALESCE($8,  contract_notes),
+           agreement_letter      = COALESCE($9,  agreement_letter),
+           agreement_verified    = COALESCE($10, agreement_verified),
+           signed_agreement_data = COALESCE($11, signed_agreement_data),
+           signed_agreement_name = COALESCE($12, signed_agreement_name),
+           agreement_signed_by   = COALESCE($13, agreement_signed_by),
+           agreement_signed_at   = COALESCE($14, agreement_signed_at),
+           updated_at            = now()
+       WHERE id = $15 RETURNING *`,
       [name ?? null, logo_url ?? null, contact_email ?? null,
        instPct, active ?? null,
        cartsyPctValue, agreed_amount ?? null, contract_notes ?? null, agreement_letter ?? null,
+       agreement_verified ?? null, signed_agreement_data ?? null, signed_agreement_name ?? null,
+       agreement_signed_by ?? null, agreement_signed_at ?? null,
        id]
     );
     if (rows.length === 0) res.status(404).json({ error: 'Institution not found.' });
     else res.json(rows[0]);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/superadmin/institutions/:id
+app.delete('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  try {
+    const { id } = req.params;
+    // Unlink any stores sponsored by this institution
+    await query(
+      `UPDATE stores
+       SET institution_id = NULL, cohort_id = NULL, is_sponsored = false, sponsored_expires_at = NULL
+       WHERE institution_id = $1`,
+      [id]
+    );
+    await query(`DELETE FROM ledger_entries WHERE institution_id = $1`, [id]);
+    const deleted = await query<any>(`DELETE FROM institutions WHERE id = $1 RETURNING id`, [id]);
+    if (deleted.length === 0) {
+      res.status(404).json({ error: 'Institution not found.' });
+      return;
+    }
+    res.json({ success: true, id });
   } catch (error) {
     next(error);
   }
@@ -3454,6 +3515,21 @@ app.patch('/api/superadmin/ledger/:id/pay', requireSuperAdmin, async (req: expre
   }
 });
 
+// PATCH /api/superadmin/ledger/:id/unpay — mark ledger entry as unpaid (pending)
+app.patch('/api/superadmin/ledger/:id/unpay', requireSuperAdmin, async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  try {
+    const { id } = req.params;
+    const rows = await query<any>(
+      `UPDATE ledger_entries SET status = 'pending', paid_at = NULL WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    if (rows.length === 0) res.status(404).json({ error: 'Ledger entry not found.' });
+    else res.json(rows[0]);
+  } catch (error) {
+    next(error);
+  }
+});
+
 // POST /api/superadmin/ledger/generate — generate monthly ledger entries for all sponsored stores
 app.post('/api/superadmin/ledger/generate', requireSuperAdmin, async (req: express.Request, res: express.Response, next: express.NextFunction) => {
   try {
@@ -3465,7 +3541,8 @@ app.post('/api/superadmin/ledger/generate', requireSuperAdmin, async (req: expre
 
     // Find all actively sponsored stores with an institution
     const sponsoredStores = await query<any>(
-      `SELECT s.id AS store_id, s.institution_id, i.revenue_split_pct
+      `SELECT s.id AS store_id, s.institution_id, i.revenue_split_pct,
+              COALESCE(i.agreed_amount, 1000) AS fee_amount
        FROM stores s
        JOIN institutions i ON i.id = s.institution_id
        WHERE s.is_sponsored = true
@@ -3476,15 +3553,16 @@ app.post('/api/superadmin/ledger/generate', requireSuperAdmin, async (req: expre
 
     let created = 0;
     for (const store of sponsoredStores) {
-      const institutionShare = (1000 * store.revenue_split_pct) / 100;
-      const cartsyShare = 1000 - institutionShare;
+      const feeAmount = Number(store.fee_amount || 1000);
+      const institutionShare = (feeAmount * Number(store.revenue_split_pct)) / 100;
+      const cartsyShare = feeAmount - institutionShare;
       try {
         await query(
           `INSERT INTO ledger_entries
              (store_id, institution_id, amount_total, amount_cartsy, amount_institution, period_start, period_end)
-           VALUES ($1, $2, 1000, $3, $4, $5, $6)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT DO NOTHING`,
-          [store.store_id, store.institution_id, cartsyShare, institutionShare, period_start, period_end]
+          [store.store_id, store.institution_id, feeAmount, cartsyShare, institutionShare, period_start, period_end]
         );
         created++;
       } catch (_) { /* skip duplicates */ }
