@@ -2691,6 +2691,33 @@ app.patch('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: exp
   }
 });
 
+// DELETE /api/superadmin/institutions/:id/agreement
+app.delete('/api/superadmin/institutions/:id/agreement', requireSuperAdmin, async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  try {
+    const { id } = req.params;
+    const rows = await query<any>(
+      `UPDATE institutions
+       SET agreement_letter      = NULL,
+           agreement_verified    = false,
+           signed_agreement_data = NULL,
+           signed_agreement_name = NULL,
+           agreement_signed_by   = NULL,
+           agreement_signed_at   = NULL,
+           updated_at            = now()
+       WHERE id = $1
+       RETURNING *`,
+      [id]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Institution not found.' });
+      return;
+    }
+    res.json(rows[0]);
+  } catch (error) {
+    next(error);
+  }
+});
+
 // DELETE /api/superadmin/institutions/:id
 app.delete('/api/superadmin/institutions/:id', requireSuperAdmin, async (req: express.Request, res: express.Response, next: express.NextFunction) => {
   try {
